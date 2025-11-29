@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package api;
+
+option go_package = "dutchlog-worker/api";
+
+service CryptoService {
+  rpc Encrypt(EncryptRequest) returns (EncryptResponse);
+  rpc Decrypt(DecryptRequest) returns (DecryptResponse);
+}
+
+message EncryptRequest {
+  string plaintext = 1;
+}
+
+message EncryptResponse {
+  string ciphertext_token = 1;
+}
+
+message DecryptRequest {
+  string ciphertext_token = 1;
+}
+
+message DecryptResponse {
+  string plaintext = 1;
+}

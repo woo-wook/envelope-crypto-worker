@@ -1,0 +1,66 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+)
+
+// Config 는 애플리케이션의 모든 설정을 담고 있습니다.
+type Config struct {
+	GCPProjectID     string
+	GCPLocationID    string
+	GCPKeyRing       string
+	GCPCryptoKey     string
+	Port             string
+	DEKExpiryMinutes int
+}
+
+// Load 는 환경 변수로부터 설정을 읽어옵니다.
+func Load() (*Config, error) {
+	gcpProjectID := os.Getenv("GCP_PROJECT_ID")
+	if gcpProjectID == "" {
+		return nil, fmt.Errorf("필수 환경 변수 'GCP_PROJECT_ID'가 설정되지 않았습니다")
+	}
+
+	gcpLocationID := os.Getenv("GCP_LOCATION_ID")
+	if gcpLocationID == "" {
+		return nil, fmt.Errorf("필수 환경 변수 'GCP_LOCATION_ID'가 설정되지 않았습니다")
+	}
+
+	gcpKeyRing := os.Getenv("GCP_KEY_RING")
+	if gcpKeyRing == "" {
+		return nil, fmt.Errorf("필수 환경 변수 'GCP_KEY_RING'이 설정되지 않았습니다")
+	}
+
+	gcpCryptoKey := os.Getenv("GCP_CRYPTO_KEY")
+	if gcpCryptoKey == "" {
+		return nil, fmt.Errorf("필수 환경 변수 'GCP_CRYPTO_KEY'가 설정되지 않았습니다")
+	}
+
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "50051"
+	}
+
+	dekExpiryStr := os.Getenv("DEK_EXPIRY_MINUTES")
+	var dekExpiry int
+	var err error
+	if dekExpiryStr == "" {
+		dekExpiry = 60
+	} else {
+		dekExpiry, err = strconv.Atoi(dekExpiryStr)
+		if err != nil {
+			return nil, fmt.Errorf("'DEK_EXPIRY_MINUTES'의 형식이 잘못되었습니다: %w", err)
+		}
+	}
+
+	return &Config{
+		GCPProjectID:     gcpProjectID,
+		GCPLocationID:    gcpLocationID,
+		GCPKeyRing:       gcpKeyRing,
+		GCPCryptoKey:     gcpCryptoKey,
+		Port:             port,
+		DEKExpiryMinutes: dekExpiry,
+	}, nil
+}

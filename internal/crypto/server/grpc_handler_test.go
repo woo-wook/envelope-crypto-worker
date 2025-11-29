@@ -1,0 +1,205 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"dutchlog-worker/internal/crypto"
+	"fmt"
+	"io" // io 임포트 추가
+	"log/slog"
+	"strings"
+	"testing"
+
+	"dutchlog-worker/api"
+	"dutchlog-worker/pkg/util"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// MockCryptoManager는 server.CryptoManager 인터페이스를 구현합니다.
+type MockCryptoManager struct {
+	GetEncryptionKeyFunc func() (crypto.DEK, []byte, error)
+	GetDecryptionKeyFunc func(wrappedKey []byte) (crypto.DEK, error)
+}
+
+// GetEncryptionKey는 GetEncryptionKeyFunc를 호출합니다.
+func (m *MockCryptoManager) GetEncryptionKey() (crypto.DEK, []byte, error) {
+	if m.GetEncryptionKeyFunc != nil {
+		return m.GetEncryptionKeyFunc()
+	}
+	return nil, nil, fmt.Errorf("GetEncryptionKeyFunc이 설정되지 않았습니다")
+}
+
+// GetDecryptionKey는 GetDecryptionKeyFunc를 호출합니다.
+func (m *MockCryptoManager) GetDecryptionKey(wrappedKey []byte) (crypto.DEK, error) {
+	if m.GetDecryptionKeyFunc != nil {
+		return m.GetDecryptionKeyFunc(wrappedKey)
+	}
+	return nil, fmt.Errorf("GetDecryptionKeyFunc이 설정되지 않았습니다")
+}
+
+func TestEncryptRPC_Success(t *testing.T) {
+	// 준비
+	mockPlainDEK := make(crypto.DEK, 32) // AES-256 키에 맞춰 32바이트 길이로 생성
+	for i := 0; i < 32; i++ {
+		mockPlainDEK[i] = byte(i)
+	}
+	mockWrappedDEK := []byte("test-wrapped-dek-for-encrypt")
+	plaintext := "sensitive data"
+
+	mockCryptoManager := &MockCryptoManager{
+		GetEncryptionKeyFunc: func() (crypto.DEK, []byte, error) {
+			return mockPlainDEK, mockWrappedDEK, nil
+		},
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil)) // 테스트 로거 생성
+
+	handler := NewGRPCHandler(mockCryptoManager, logger)
+	req := &api.EncryptRequest{Plaintext: plaintext}
+
+	// 실행
+	res, err := handler.Encrypt(context.Background(), req)
+
+	// 확인
+	if err != nil {
+		t.Fatalf("Encrypt RPC가 예상치 않게 오류를 반환했습니다: %v", err)
+	}
+	if res == nil {
+		t.Fatal("Encrypt RPC 결과가 nil입니다.")
+	}
+	if !strings.HasPrefix(res.CiphertextToken, "v1.") {
+		t.Errorf("암호문 토큰 형식이 올바르지 않습니다. 'v1.'로 시작해야 하지만, '%s'로 시작합니다.", res.CiphertextToken)
+	}
+
+	// 토큰을 파싱하여 내용이 올바른지 대략적으로 확인 (정확한 내용은 ParseToken 테스트에서 검증)
+	version, wrappedKey, ciphertext, parseErr := util.ParseToken(res.CiphertextToken)
+	if parseErr != nil {
+		t.Fatalf("생성된 토큰을 파싱하는 데 실패했습니다: %v", parseErr)
+	}
+	if version != "v1" {
+		t.Errorf("토큰 버전이 'v1'이 아닙니다: %s", version)
+	}
+	if !bytes.Equal(wrappedKey, mockWrappedDEK) {
+		t.Errorf("토큰의 래핑된 키가 예상과 다릅니다. 예상: %v, 실제: %v", mockWrappedDEK, wrappedKey)
+	}
+	// 암호화된 평문을 복호화하여 원본과 일치하는지 확인
+	decryptedPlaintext, decryptErr := crypto.Decrypt(mockPlainDEK, ciphertext)
+	if decryptErr != nil {
+		t.Fatalf("암호문 복호화 실패: %v", decryptErr)
+	}
+	if !bytes.Equal([]byte(plaintext), decryptedPlaintext) {
+		t.Errorf("복호화된 평문이 원본과 일치하지 않습니다. 예상: %s, 실제: %s", plaintext, decryptedPlaintext)
+	}
+}
+
+func TestDecryptRPC_Success(t *testing.T) {
+	// 준비
+	mockPlainDEK := make(crypto.DEK, 32)
+	for i := 0; i < 32; i++ {
+		mockPlainDEK[i] = byte(i + 1) // Unique key
+	}
+	mockWrappedDEK := []byte("test-wrapped-dek-for-decrypt")
+	plaintext := "another sensitive message"
+
+	// 암호화된 토큰을 만들기 위해 먼저 암호화
+	ciphertextData, err := crypto.Encrypt(mockPlainDEK, []byte(plaintext))
+	if err != nil {
+		t.Fatalf("테스트 준비 중 암호화 실패: %v", err)
+	}
+	ciphertextToken := util.Tokenize("v1", mockWrappedDEK, ciphertextData)
+
+	mockCryptoManager := &MockCryptoManager{
+		GetDecryptionKeyFunc: func(wrappedKey []byte) (crypto.DEK, error) {
+			if !bytes.Equal(wrappedKey, mockWrappedDEK) {
+				return nil, fmt.Errorf("예상치 못한 래핑된 키")
+			}
+			return mockPlainDEK, nil
+		},
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil)) // 테스트 로거 생성
+
+	handler := NewGRPCHandler(mockCryptoManager, logger)
+	req := &api.DecryptRequest{CiphertextToken: ciphertextToken}
+
+	// 실행
+	res, err := handler.Decrypt(context.Background(), req)
+
+	// 확인
+	if err != nil {
+		t.Fatalf("Decrypt RPC가 예상치 않게 오류를 반환했습니다: %v", err)
+	}
+	if res == nil {
+		t.Fatal("Decrypt RPC 결과가 nil입니다.")
+	}
+	if res.Plaintext != plaintext {
+		t.Errorf("복호화된 평문이 원본과 일치하지 않습니다. 예상: %s, 실제: %s", plaintext, res.Plaintext)
+	}
+}
+
+func TestDecryptRPC_MalformedTokenReturnsError(t *testing.T) {
+	testCases := []struct {
+		name          string
+		token         string
+		expectedCode  codes.Code
+		expectedError string
+	}{
+		{
+			name:          "빈 토큰",
+			token:         "",
+			expectedCode:  codes.InvalidArgument,
+			expectedError: "암호문 토큰이 비어 있을 수 없습니다",
+		},
+		{
+			name:          "잘못된 토큰 형식 (너무 적은 부분)",
+			token:         "v1.key",
+			expectedCode:  codes.InvalidArgument,
+			expectedError: "암호문 토큰을 파싱하는 데 실패했습니다: 잘못된 토큰 형식",
+		},
+		{
+			name:          "잘못된 토큰 형식 (너무 많은 부분)",
+			token:         "v1.key.data.extra",
+			expectedCode:  codes.InvalidArgument,
+			expectedError: "암호문 토큰을 파싱하는 데 실패했습니다: 잘못된 토큰 형식",
+		},
+		{
+			name:          "지원되지 않는 버전",
+			token:         "v2.somekey.somedata",
+			expectedCode:  codes.InvalidArgument,
+			expectedError: "암호문 토큰을 파싱하는 데 실패했습니다: 지원되지 않는 토큰 버전: v2",
+		},
+		{
+			name:          "잘못된 Base64 래핑 키",
+			token:         "v1.%.data",
+			expectedCode:  codes.InvalidArgument,
+			expectedError: "Base64에서 래핑된 키를 디코딩하는 데 실패했습니다",
+		},
+	}
+
+	mockCryptoManager := &MockCryptoManager{}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil)) // 테스트 로거 생성
+	handler := NewGRPCHandler(mockCryptoManager, logger)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &api.DecryptRequest{CiphertextToken: tc.token}
+			_, err := handler.Decrypt(context.Background(), req)
+
+			if err == nil {
+				t.Fatalf("토큰 '%s'에 대해 오류가 예상되었지만, 발생하지 않았습니다", tc.token)
+			}
+
+			s, ok := status.FromError(err)
+			if !ok {
+				t.Fatalf("오류가 gRPC 상태 오류가 아닙니다: %v", err)
+			}
+
+			if s.Code() != tc.expectedCode {
+				t.Errorf("예상 gRPC 오류 코드 %v, 실제 %v", tc.expectedCode, s.Code())
+			}
+			if !strings.Contains(s.Message(), tc.expectedError) {
+				t.Errorf("예상 오류 메시지에 '%s'가 포함되어야 하지만, '%s'를 받았습니다", tc.expectedError, s.Message())
+			}
+		})
+	}
+}
