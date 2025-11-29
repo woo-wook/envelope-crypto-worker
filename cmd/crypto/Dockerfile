@@ -1,7 +1,7 @@
 # --------------------------------------------------
 # 1. Build Stage
 # --------------------------------------------------
-FROM golang:1.21-alpine AS builder
+FROM golang:1.25-alpine AS builder
 
 # 필수 패키지 설치 (git은 private repo 사용 시 필요할 수 있음)
 RUN apk add --no-cache git curl
