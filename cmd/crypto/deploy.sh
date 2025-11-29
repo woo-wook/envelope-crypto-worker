@@ -50,11 +50,11 @@ TAG="$TIMESTAMP-$GIT_HASH"
 echo "📦 Building $IMAGE_NAME from root context..."
 
 $CONTAINER_CMD build \
-  --platform linux/amd64 \
+  --platform linux/arm64 \
   -f cmd/crypto/Dockerfile \
   -t "$FULL_IMAGE_NAME:$TAG" \
   -t "$FULL_IMAGE_NAME:latest" \
-  .  # <--- 빌드 컨텍스트는 무조건 루트여야 함!
+  .
 
 echo "⬆️  Pushing to GHCR..."
 $CONTAINER_CMD push "$FULL_IMAGE_NAME:$TAG"
