@@ -15,7 +15,7 @@ RUN go mod download
 # 소스 코드 전체 복사 및 빌드
 COPY . .
 # CGO_ENABLED=0: 정적 링크 바이너리 생성 (alpine/scratch 호환성 위함)
-RUN CGO_ENABLED=0 GOOS=linux go build -o /bin/server ./cmd/crypto-sidecar/main.go
+RUN CGO_ENABLED=0 GOOS=linux go build -o /bin/server ./cmd/crypto/main.go
 
 # grpc_health_probe 다운로드 (런타임 이미지로 넘겨주기 위함)
 RUN GRPC_HEALTH_PROBE_VERSION=v0.4.19 && \
