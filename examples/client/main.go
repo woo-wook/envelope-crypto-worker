@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	address = "localhost:50051"
+	address = "192.168.30.100:50051"
 )
 
 func main() {

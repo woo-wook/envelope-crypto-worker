@@ -65,12 +65,12 @@ func Load() (*Config, error) {
 	// Observability settings
 	otelServiceName := os.Getenv("OTEL_SERVICE_NAME")
 	if otelServiceName == "" {
-		otelServiceName = "crypto-sidecar"
+		otelServiceName = "dutchlog-crypto"
 	}
 
 	otelExporterOtlpEndpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
 	if otelExporterOtlpEndpoint == "" {
-		otelExporterOtlpEndpoint = "http://tempo:4317"
+		otelExporterOtlpEndpoint = "tempo:4317"
 	}
 
 	otelTracesSampler := os.Getenv("OTEL_TRACES_SAMPLER")

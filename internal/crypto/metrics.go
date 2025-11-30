@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	meterName = "dutchlog-worker/crypto"
+	meterName = "dutchlog-crypto"
 )
 
 // Metrics 비즈니스 메트릭을 관리하는 구조체
