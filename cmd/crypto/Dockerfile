@@ -48,6 +48,9 @@ USER appuser
 # gRPC 포트 노출
 EXPOSE 50051
 
+# Prometheus metrics 포트 노출
+EXPOSE 9273
+
 # 헬스 체크 설정 (5초 주기, 1초 타임아웃)
 HEALTHCHECK --interval=5s --timeout=1s \
   CMD ["/bin/grpc_health_probe", "-addr=:50051"]

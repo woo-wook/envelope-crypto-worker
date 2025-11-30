@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"log/slog" // slog 임포트
+	"time"
 
 	"dutchlog-worker/api"             // 자동 생성된 protobuf 코드
 	"dutchlog-worker/internal/crypto" // CryptoManager 인터페이스
@@ -15,8 +16,14 @@ import (
 
 // CryptoManager 는 암호화 작업을 처리하는 인터페이스입니다.
 type CryptoManager interface {
-	GetEncryptionKey() (crypto.DEK, []byte, error)
-	GetDecryptionKey(wrappedKey []byte) (crypto.DEK, error)
+	GetEncryptionKey(ctx context.Context) (crypto.DEK, []byte, error)
+	GetDecryptionKey(ctx context.Context, wrappedKey []byte) (crypto.DEK, error)
+}
+
+// MetricsRecorder 메트릭 기록을 위한 인터페이스
+type MetricsRecorder interface {
+	RecordEncrypt(ctx context.Context, success bool, duration time.Duration)
+	RecordDecrypt(ctx context.Context, success bool, duration time.Duration)
 }
 
 // GRPCHandler 는 CryptoServiceServer 인터페이스를 구현합니다.
@@ -24,18 +31,28 @@ type GRPCHandler struct {
 	api.UnimplementedCryptoServiceServer // 다시 추가
 	cryptoManager                        CryptoManager
 	logger                               *slog.Logger // 로깅을 위한 필드 추가
+	metrics                              MetricsRecorder
 }
 
 // NewGRPCHandler 는 새로운 GRPCHandler 인스턴스를 생성합니다.
-func NewGRPCHandler(cm CryptoManager, logger *slog.Logger) *GRPCHandler {
+func NewGRPCHandler(cm CryptoManager, logger *slog.Logger, metrics MetricsRecorder) *GRPCHandler {
 	return &GRPCHandler{
 		cryptoManager: cm,
 		logger:        logger,
+		metrics:       metrics,
 	}
 }
 
 // Encrypt 는 gRPC Encrypt 요청을 처리합니다.
 func (h *GRPCHandler) Encrypt(ctx context.Context, req *api.EncryptRequest) (*api.EncryptResponse, error) {
+	start := time.Now()
+	var success bool
+	defer func() {
+		if h.metrics != nil {
+			h.metrics.RecordEncrypt(ctx, success, time.Since(start))
+		}
+	}()
+
 	h.logger.Info("Encrypt 요청 수신", "plaintext_len", len(req.GetPlaintext()))
 
 	if req.GetPlaintext() == "" {
@@ -43,7 +60,7 @@ func (h *GRPCHandler) Encrypt(ctx context.Context, req *api.EncryptRequest) (*ap
 		return nil, status.Errorf(codes.InvalidArgument, "평문이 비어 있을 수 없습니다")
 	}
 
-	plainDEK, wrappedDEK, err := h.cryptoManager.GetEncryptionKey()
+	plainDEK, wrappedDEK, err := h.cryptoManager.GetEncryptionKey(ctx)
 	if err != nil {
 		h.logger.Error("암호화 키를 가져오는 데 실패했습니다", "error", err, "code", codes.Internal)
 		return nil, status.Errorf(codes.Internal, "암호화 키를 가져오는 데 실패했습니다: %v", err)
@@ -60,6 +77,7 @@ func (h *GRPCHandler) Encrypt(ctx context.Context, req *api.EncryptRequest) (*ap
 	ciphertextToken := util.Tokenize("v1", wrappedDEK, ciphertext)
 	h.logger.Info("Encrypt 요청 성공", "ciphertext_token_len", len(ciphertextToken))
 
+	success = true
 	return &api.EncryptResponse{
 		CiphertextToken: ciphertextToken,
 	}, nil
@@ -67,6 +85,14 @@ func (h *GRPCHandler) Encrypt(ctx context.Context, req *api.EncryptRequest) (*ap
 
 // Decrypt 는 gRPC Decrypt 요청을 처리합니다.
 func (h *GRPCHandler) Decrypt(ctx context.Context, req *api.DecryptRequest) (*api.DecryptResponse, error) {
+	start := time.Now()
+	var success bool
+	defer func() {
+		if h.metrics != nil {
+			h.metrics.RecordDecrypt(ctx, success, time.Since(start))
+		}
+	}()
+
 	h.logger.Info("Decrypt 요청 수신", "ciphertext_token_len", len(req.GetCiphertextToken()))
 
 	if req.GetCiphertextToken() == "" {
@@ -86,7 +112,7 @@ func (h *GRPCHandler) Decrypt(ctx context.Context, req *api.DecryptRequest) (*ap
 	}
 	h.logger.Debug("암호문 토큰 파싱 완료", "version", version, "wrappedKey_len", len(wrappedKey), "ciphertext_len", len(ciphertext))
 
-	plainDEK, err := h.cryptoManager.GetDecryptionKey(wrappedKey)
+	plainDEK, err := h.cryptoManager.GetDecryptionKey(ctx, wrappedKey)
 	if err != nil {
 		h.logger.Error("복호화 키를 가져오는 데 실패했습니다", "error", err, "wrappedKey_len", len(wrappedKey), "code", codes.Internal)
 		return nil, status.Errorf(codes.Internal, "복호화 키를 가져오는 데 실패했습니다: %v", err)
@@ -100,6 +126,7 @@ func (h *GRPCHandler) Decrypt(ctx context.Context, req *api.DecryptRequest) (*ap
 	}
 	h.logger.Info("Decrypt 요청 성공", "plaintext_len", len(plaintext))
 
+	success = true
 	return &api.DecryptResponse{
 		Plaintext: string(plaintext),
 	}, nil

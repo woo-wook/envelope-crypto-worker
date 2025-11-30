@@ -2,6 +2,7 @@ package crypto
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io" // io 임포트 추가
 	"log/slog"
@@ -13,26 +14,26 @@ import (
 
 // MockKMSClient는 테스트 목적의 KMSClient 인터페이스를 구현합니다.
 type MockKMSClient struct {
-	DecryptFunc  func(wrappedKey []byte) ([]byte, error)
+	DecryptFunc  func(ctx context.Context, wrappedKey []byte) ([]byte, error)
 	DecryptCalls int
-	EncryptFunc  func(plaintextDEK []byte) ([]byte, error)
+	EncryptFunc  func(ctx context.Context, plaintextDEK []byte) ([]byte, error)
 	EncryptCalls int
 }
 
 // Decrypt는 DecryptFunc를 호출하고 호출 횟수를 증가시킵니다.
-func (m *MockKMSClient) Decrypt(wrappedKey []byte) ([]byte, error) {
+func (m *MockKMSClient) Decrypt(ctx context.Context, wrappedKey []byte) ([]byte, error) {
 	m.DecryptCalls++
 	if m.DecryptFunc != nil {
-		return m.DecryptFunc(wrappedKey)
+		return m.DecryptFunc(ctx, wrappedKey)
 	}
 	return nil, fmt.Errorf("DecryptFunc이 설정되지 않았습니다")
 }
 
 // Encrypt는 EncryptFunc를 호출하고 호출 횟수를 증가시킵니다.
-func (m *MockKMSClient) Encrypt(plaintextDEK []byte) ([]byte, error) {
+func (m *MockKMSClient) Encrypt(ctx context.Context, plaintextDEK []byte) ([]byte, error) {
 	m.EncryptCalls++
 	if m.EncryptFunc != nil {
-		return m.EncryptFunc(plaintextDEK)
+		return m.EncryptFunc(ctx, plaintextDEK)
 	}
 	return nil, fmt.Errorf("EncryptFunc이 설정되지 않았습니다")
 }
@@ -43,7 +44,7 @@ func TestGetDecryptionKey_CacheMissCallsKMS(t *testing.T) {
 	wrappedKey := []byte("mock-wrapped-key-from-kms")
 
 	mockKMS := &MockKMSClient{
-		DecryptFunc: func(wk []byte) ([]byte, error) {
+		DecryptFunc: func(ctx context.Context, wk []byte) ([]byte, error) {
 			if !bytes.Equal(wk, wrappedKey) {
 				return nil, fmt.Errorf("예상치 못한 래핑된 키")
 			}
@@ -54,10 +55,10 @@ func TestGetDecryptionKey_CacheMissCallsKMS(t *testing.T) {
 	cache, _ := lru.New[string, DEK](100)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil)) // 테스트 로거 생성
 
-	manager := NewManager(mockKMS, cache, 60, logger)
+	manager := NewManager(mockKMS, cache, 60, logger, nil) // nil for metrics in tests
 
 	// 실행
-	plainDEK, err := manager.GetDecryptionKey(wrappedKey)
+	plainDEK, err := manager.GetDecryptionKey(context.Background(), wrappedKey)
 
 	// 확인
 	if err != nil {
@@ -86,7 +87,7 @@ func TestGetDecryptionKey_CacheHitDoesNotCallKMS(t *testing.T) {
 	wrappedKey := []byte("mock-wrapped-key-from-kms")
 
 	mockKMS := &MockKMSClient{
-		DecryptFunc: func(wk []byte) ([]byte, error) {
+		DecryptFunc: func(ctx context.Context, wk []byte) ([]byte, error) {
 			return mockPlainDEK, nil
 		},
 	}
@@ -94,10 +95,10 @@ func TestGetDecryptionKey_CacheHitDoesNotCallKMS(t *testing.T) {
 	cache, _ := lru.New[string, DEK](100)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil)) // 테스트 로거 생성
 
-	manager := NewManager(mockKMS, cache, 60, logger)
+	manager := NewManager(mockKMS, cache, 60, logger, nil)
 
 	// 실행 (1): 캐시를 채우기 위한 첫 번째 호출
-	_, err := manager.GetDecryptionKey(wrappedKey)
+	_, err := manager.GetDecryptionKey(context.Background(), wrappedKey)
 	if err != nil {
 		t.Fatalf("첫 번째 GetDecryptionKey 호출이 예상치 않게 실패했습니다: %v", err)
 	}
@@ -109,7 +110,7 @@ func TestGetDecryptionKey_CacheHitDoesNotCallKMS(t *testing.T) {
 	mockKMS.DecryptCalls = 0
 
 	// 실행 (2): 캐시 히트를 확인하기 위한 두 번째 호출
-	plainDEK, err := manager.GetDecryptionKey(wrappedKey)
+	plainDEK, err := manager.GetDecryptionKey(context.Background(), wrappedKey)
 
 	// 확인
 	if err != nil {
@@ -129,23 +130,23 @@ func TestGetDecryptionKey_CacheEviction(t *testing.T) {
 	cache, _ := lru.New[string, DEK](cacheSize)
 
 	mockKMS := &MockKMSClient{
-		DecryptFunc: func(wk []byte) ([]byte, error) {
+		DecryptFunc: func(ctx context.Context, wk []byte) ([]byte, error) {
 			// 각 키에 대해 고유한 평문 DEK를 반환
 			return append([]byte("dek-"), wk...), nil
 		},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil)) // 테스트 로거 생성
 
-	manager := NewManager(mockKMS, cache, 60, logger)
+	manager := NewManager(mockKMS, cache, 60, logger, nil)
 
 	// 실행: 캐시 크기보다 많은 키를 추가
 	wrappedKey1 := []byte("key1")
 	wrappedKey2 := []byte("key2")
 	wrappedKey3 := []byte("key3")
 
-	_, _ = manager.GetDecryptionKey(wrappedKey1) // 캐시에 추가됨
-	_, _ = manager.GetDecryptionKey(wrappedKey2) // 캐시에 추가됨
-	_, _ = manager.GetDecryptionKey(wrappedKey3) // key1을 밀어내고 캐시에 추가됨
+	_, _ = manager.GetDecryptionKey(context.Background(), wrappedKey1) // 캐시에 추가됨
+	_, _ = manager.GetDecryptionKey(context.Background(), wrappedKey2) // 캐시에 추가됨
+	_, _ = manager.GetDecryptionKey(context.Background(), wrappedKey3) // key1을 밀어내고 캐시에 추가됨
 
 	// 확인
 	// 가장 오래된 키(key1)는 캐시에서 제거되어야 함
@@ -168,7 +169,7 @@ func TestGetEncryptionKey_FirstCallGeneratesAndCallsKMS(t *testing.T) {
 	var capturedPlainDEK []byte
 
 	mockKMS := &MockKMSClient{
-		EncryptFunc: func(plainDEK []byte) ([]byte, error) {
+		EncryptFunc: func(ctx context.Context, plainDEK []byte) ([]byte, error) {
 			// 생성된 평문 DEK를 캡처하여 검증
 			capturedPlainDEK = make([]byte, len(plainDEK))
 			copy(capturedPlainDEK, plainDEK)
@@ -177,10 +178,10 @@ func TestGetEncryptionKey_FirstCallGeneratesAndCallsKMS(t *testing.T) {
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil)) // 테스트 로거 생성
 
-	manager := NewManager(mockKMS, nil, 1, logger)
+	manager := NewManager(mockKMS, nil, 1, logger, nil)
 
 	// 실행
-	plainDEK, wrappedDEK, err := manager.GetEncryptionKey()
+	plainDEK, wrappedDEK, err := manager.GetEncryptionKey(context.Background())
 
 	// 확인
 	if err != nil {
@@ -222,16 +223,16 @@ func TestGetEncryptionKey_SubsequentCallUsesCachedKey(t *testing.T) {
 	mockWrappedDEK := []byte("mock-wrapped-dek-from-kms")
 
 	mockKMS := &MockKMSClient{
-		EncryptFunc: func(plainDEK []byte) ([]byte, error) {
+		EncryptFunc: func(ctx context.Context, plainDEK []byte) ([]byte, error) {
 			return mockWrappedDEK, nil
 		},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil)) // 테스트 로거 생성
 
-	manager := NewManager(mockKMS, nil, 1, logger)
+	manager := NewManager(mockKMS, nil, 1, logger, nil)
 
 	// 실행 (1): 첫 번째 호출로 DEK 생성 및 캐싱
-	plainDEK1, wrappedDEK1, err := manager.GetEncryptionKey()
+	plainDEK1, wrappedDEK1, err := manager.GetEncryptionKey(context.Background())
 	if err != nil {
 		t.Fatalf("첫 번째 GetEncryptionKey 호출이 예상치 않게 실패했습니다: %v", err)
 	}
@@ -243,7 +244,7 @@ func TestGetEncryptionKey_SubsequentCallUsesCachedKey(t *testing.T) {
 	mockKMS.EncryptCalls = 0
 
 	// 실행 (2): 만료 시간 이내에 두 번째 호출 (캐시 사용 예상)
-	plainDEK2, wrappedDEK2, err := manager.GetEncryptionKey()
+	plainDEK2, wrappedDEK2, err := manager.GetEncryptionKey(context.Background())
 
 	// 확인
 	if err != nil {
@@ -265,17 +266,17 @@ func TestGetEncryptionKey_ExpiryTriggersRotation(t *testing.T) {
 	// EncryptFunc가 호출될 때마다 다른 wrapped DEK를 반환하도록 설정
 	kmsCalls := 0
 	mockKMS := &MockKMSClient{
-		EncryptFunc: func(plainDEK []byte) ([]byte, error) {
+		EncryptFunc: func(ctx context.Context, plainDEK []byte) ([]byte, error) {
 			kmsCalls++
 			return []byte(fmt.Sprintf("mock-wrapped-dek-%d", kmsCalls)), nil
 		},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil)) // 테스트 로거 생성
 
-	manager := NewManager(mockKMS, nil, 1, logger)
+	manager := NewManager(mockKMS, nil, 1, logger, nil)
 
 	// 실행 (1): 첫 번째 호출로 DEK 생성 및 캐싱
-	plainDEK1, wrappedDEK1, err := manager.GetEncryptionKey()
+	plainDEK1, wrappedDEK1, err := manager.GetEncryptionKey(context.Background())
 	if err != nil {
 		t.Fatalf("첫 번째 GetEncryptionKey 호출이 예상치 않게 실패했습니다: %v", err)
 	}
@@ -290,7 +291,7 @@ func TestGetEncryptionKey_ExpiryTriggersRotation(t *testing.T) {
 	mockKMS.EncryptCalls = 0
 
 	// 실행 (2): 만료 시간 이후에 두 번째 호출 (새로운 DEK 생성 및 KMS 호출 예상)
-	plainDEK2, wrappedDEK2, err := manager.GetEncryptionKey()
+	plainDEK2, wrappedDEK2, err := manager.GetEncryptionKey(context.Background())
 
 	// 확인
 	if err != nil {

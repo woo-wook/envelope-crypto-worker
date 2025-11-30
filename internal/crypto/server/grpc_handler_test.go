@@ -19,22 +19,22 @@ import (
 
 // MockCryptoManager는 server.CryptoManager 인터페이스를 구현합니다.
 type MockCryptoManager struct {
-	GetEncryptionKeyFunc func() (crypto.DEK, []byte, error)
-	GetDecryptionKeyFunc func(wrappedKey []byte) (crypto.DEK, error)
+	GetEncryptionKeyFunc func(ctx context.Context) (crypto.DEK, []byte, error)
+	GetDecryptionKeyFunc func(ctx context.Context, wrappedKey []byte) (crypto.DEK, error)
 }
 
 // GetEncryptionKey는 GetEncryptionKeyFunc를 호출합니다.
-func (m *MockCryptoManager) GetEncryptionKey() (crypto.DEK, []byte, error) {
+func (m *MockCryptoManager) GetEncryptionKey(ctx context.Context) (crypto.DEK, []byte, error) {
 	if m.GetEncryptionKeyFunc != nil {
-		return m.GetEncryptionKeyFunc()
+		return m.GetEncryptionKeyFunc(ctx)
 	}
 	return nil, nil, fmt.Errorf("GetEncryptionKeyFunc이 설정되지 않았습니다")
 }
 
 // GetDecryptionKey는 GetDecryptionKeyFunc를 호출합니다.
-func (m *MockCryptoManager) GetDecryptionKey(wrappedKey []byte) (crypto.DEK, error) {
+func (m *MockCryptoManager) GetDecryptionKey(ctx context.Context, wrappedKey []byte) (crypto.DEK, error) {
 	if m.GetDecryptionKeyFunc != nil {
-		return m.GetDecryptionKeyFunc(wrappedKey)
+		return m.GetDecryptionKeyFunc(ctx, wrappedKey)
 	}
 	return nil, fmt.Errorf("GetDecryptionKeyFunc이 설정되지 않았습니다")
 }
@@ -49,13 +49,13 @@ func TestEncryptRPC_Success(t *testing.T) {
 	plaintext := "sensitive data"
 
 	mockCryptoManager := &MockCryptoManager{
-		GetEncryptionKeyFunc: func() (crypto.DEK, []byte, error) {
+		GetEncryptionKeyFunc: func(ctx context.Context) (crypto.DEK, []byte, error) {
 			return mockPlainDEK, mockWrappedDEK, nil
 		},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil)) // 테스트 로거 생성
 
-	handler := NewGRPCHandler(mockCryptoManager, logger)
+	handler := NewGRPCHandler(mockCryptoManager, logger, nil)
 	req := &api.EncryptRequest{Plaintext: plaintext}
 
 	// 실행
@@ -110,7 +110,7 @@ func TestDecryptRPC_Success(t *testing.T) {
 	ciphertextToken := util.Tokenize("v1", mockWrappedDEK, ciphertextData)
 
 	mockCryptoManager := &MockCryptoManager{
-		GetDecryptionKeyFunc: func(wrappedKey []byte) (crypto.DEK, error) {
+		GetDecryptionKeyFunc: func(ctx context.Context, wrappedKey []byte) (crypto.DEK, error) {
 			if !bytes.Equal(wrappedKey, mockWrappedDEK) {
 				return nil, fmt.Errorf("예상치 못한 래핑된 키")
 			}
@@ -119,7 +119,7 @@ func TestDecryptRPC_Success(t *testing.T) {
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil)) // 테스트 로거 생성
 
-	handler := NewGRPCHandler(mockCryptoManager, logger)
+	handler := NewGRPCHandler(mockCryptoManager, logger, nil)
 	req := &api.DecryptRequest{CiphertextToken: ciphertextToken}
 
 	// 실행
@@ -178,7 +178,7 @@ func TestDecryptRPC_MalformedTokenReturnsError(t *testing.T) {
 
 	mockCryptoManager := &MockCryptoManager{}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil)) // 테스트 로거 생성
-	handler := NewGRPCHandler(mockCryptoManager, logger)
+	handler := NewGRPCHandler(mockCryptoManager, logger, nil)
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

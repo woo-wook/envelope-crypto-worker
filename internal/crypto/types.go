@@ -1,15 +1,18 @@
 package crypto
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // KMSClient 는 키 관리 서비스와의 상호 작용을 위한 인터페이스를 정의합니다.
 type KMSClient interface {
 	// Decrypt 는 래핑된 키(암호문)를 받아 키 관리 서비스로부터
 	// 평문 DEK(평문)를 반환합니다.
-	Decrypt(wrappedKey []byte) ([]byte, error)
+	Decrypt(ctx context.Context, wrappedKey []byte) ([]byte, error)
 	// Encrypt 는 평문 DEK를 받아 키 관리 서비스로부터
 	// 래핑된 키(암호문)를 반환합니다.
-	Encrypt(plaintextDEK []byte) ([]byte, error)
+	Encrypt(ctx context.Context, plaintextDEK []byte) ([]byte, error)
 }
 
 // DEK 는 데이터 암호화에 사용되는 대칭 키를 나타냅니다.

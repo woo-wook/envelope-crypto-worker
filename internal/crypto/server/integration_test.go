@@ -36,18 +36,21 @@ type MockKMSClientForIntegration struct {
 }
 
 // Encrypt는 평문 DEK를 래핑하고 저장합니다.
-func (m *MockKMSClientForIntegration) Encrypt(plaintextDEK []byte) ([]byte, error) {
+func (m *MockKMSClientForIntegration) Encrypt(ctx context.Context, plaintextDEK []byte) ([]byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	m.keyCounter++
 	wrappedKey := []byte(fmt.Sprintf("mock-wrapped-key-%d", m.keyCounter))
-	m.encryptedKeys[string(wrappedKey)] = plaintextDEK
+	// DEK의 복사본을 저장 (원본이 wipe되어도 안전)
+	dekCopy := make(crypto.DEK, len(plaintextDEK))
+	copy(dekCopy, plaintextDEK)
+	m.encryptedKeys[string(wrappedKey)] = dekCopy
 	return wrappedKey, nil
 }
 
 // Decrypt는 래핑된 키로부터 평문 DEK를 복호화합니다.
-func (m *MockKMSClientForIntegration) Decrypt(wrappedKey []byte) ([]byte, error) {
+func (m *MockKMSClientForIntegration) Decrypt(ctx context.Context, wrappedKey []byte) ([]byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -67,10 +70,10 @@ func TestEndToEndEncryptionDecryption(t *testing.T) {
 	cache, _ := lru.New[string, crypto.DEK](100)             // LRU 캐시 초기화
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil)) // 테스트 로거 생성
 
-	cryptoManager := crypto.NewManager(mockKMS, cache, 60, logger)
+	cryptoManager := crypto.NewManager(mockKMS, cache, 60, logger, nil)
 
 	// GRPCHandler 생성
-	grpcHandler := NewGRPCHandler(cryptoManager, logger) // slog.Default() 대신 logger 사용
+	grpcHandler := NewGRPCHandler(cryptoManager, logger, nil) // slog.Default() 대신 logger 사용
 
 	// In-memory gRPC 서버 설정 및 시작
 	s := grpc.NewServer()

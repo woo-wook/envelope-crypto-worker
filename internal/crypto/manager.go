@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"context"
 	"crypto/rand"
 	"fmt"
 	"io"
@@ -9,7 +10,16 @@ import (
 	"time"
 
 	lru "github.com/hashicorp/golang-lru/v2"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/trace"
 )
+
+// MetricsRecorder 메트릭 기록을 위한 인터페이스
+type MetricsRecorder interface {
+	RecordDEKRotation(ctx context.Context)
+	RecordCacheHit(ctx context.Context)
+	RecordCacheMiss(ctx context.Context)
+}
 
 // Manager 는 DEK 로테이션 및 캐싱을 포함한 키 관리를 처리합니다.
 type Manager struct {
@@ -19,26 +29,36 @@ type Manager struct {
 	CurrentDEK       *CurrentDEK
 	DekExpiryMinutes int
 	logger           *slog.Logger
+	metrics          MetricsRecorder
+	tracer           trace.Tracer
 }
 
 // NewManager 는 새로운 Manager 인스턴스를 생성합니다.
-func NewManager(kmsClient KMSClient, decryptionCache *lru.Cache[string, DEK], dekExpiryMinutes int, logger *slog.Logger) *Manager {
+func NewManager(kmsClient KMSClient, decryptionCache *lru.Cache[string, DEK], dekExpiryMinutes int, logger *slog.Logger, metrics MetricsRecorder) *Manager {
 	return &Manager{
 		KMSClient:        kmsClient,
 		DecryptionCache:  decryptionCache,
 		Mu:               sync.RWMutex{},
 		DekExpiryMinutes: dekExpiryMinutes,
 		logger:           logger,
+		metrics:          metrics,
+		tracer:           otel.Tracer("dutchlog-worker/crypto/manager"),
 	}
 }
 
 // GetDecryptionKey 는 복호화를 위한 평문 DEK를 검색합니다.
-func (m *Manager) GetDecryptionKey(wrappedKey []byte) (DEK, error) {
+func (m *Manager) GetDecryptionKey(ctx context.Context, wrappedKey []byte) (DEK, error) {
+	ctx, span := m.tracer.Start(ctx, "Manager.GetDecryptionKey")
+	defer span.End()
+
 	// 1. [Cache Hit] 읽기 잠금으로 먼저 확인 (Fast Path)
 	m.Mu.RLock()
 	if cachedDEK, ok := m.DecryptionCache.Get(string(wrappedKey)); ok {
 		m.Mu.RUnlock()
 		m.logger.Debug("복호화 키 캐시 히트")
+		if m.metrics != nil {
+			m.metrics.RecordCacheHit(ctx)
+		}
 		return m.copyDEK(cachedDEK), nil
 	}
 	m.Mu.RUnlock()
@@ -49,11 +69,19 @@ func (m *Manager) GetDecryptionKey(wrappedKey []byte) (DEK, error) {
 
 	// 이중 확인 (Lock을 기다리는 동안 다른 고루틴이 채웠을 수 있음)
 	if cachedDEK, ok := m.DecryptionCache.Get(string(wrappedKey)); ok {
+		if m.metrics != nil {
+			m.metrics.RecordCacheHit(ctx)
+		}
 		return m.copyDEK(cachedDEK), nil
 	}
 
+	// Cache miss 기록
+	if m.metrics != nil {
+		m.metrics.RecordCacheMiss(ctx)
+	}
+
 	m.logger.Info("KMS 복호화 호출", "wrappedKey_len", len(wrappedKey))
-	plainDEK, err := m.KMSClient.Decrypt(wrappedKey)
+	plainDEK, err := m.KMSClient.Decrypt(ctx, wrappedKey)
 	if err != nil {
 		m.logger.Error("KMS 복호화 실패", "error", err)
 		return nil, fmt.Errorf("KMS decrypt failed: %w", err)
@@ -74,7 +102,10 @@ func (m *Manager) GetDecryptionKey(wrappedKey []byte) (DEK, error) {
 }
 
 // GetEncryptionKey 는 현재 유효한 암호화 DEK를 가져옵니다.
-func (m *Manager) GetEncryptionKey() (DEK, []byte, error) {
+func (m *Manager) GetEncryptionKey(ctx context.Context) (DEK, []byte, error) {
+	ctx, span := m.tracer.Start(ctx, "Manager.GetEncryptionKey")
+	defer span.End()
+
 	m.Mu.Lock()
 	defer m.Mu.Unlock()
 
@@ -94,7 +125,7 @@ func (m *Manager) GetEncryptionKey() (DEK, []byte, error) {
 	}
 
 	// 3. KMS 래핑
-	wrappedDEK, err := m.KMSClient.Encrypt(plainDEK)
+	wrappedDEK, err := m.KMSClient.Encrypt(ctx, plainDEK)
 	if err != nil {
 		zeroBytes(plainDEK)
 		return nil, nil, fmt.Errorf("failed to wrap DEK via KMS: %w", err)
@@ -113,6 +144,11 @@ func (m *Manager) GetEncryptionKey() (DEK, []byte, error) {
 
 	// 임시 변수 plainDEK는 소거 (storedPlainDEK가 있으므로)
 	zeroBytes(plainDEK)
+
+	// DEK rotation 메트릭 기록
+	if m.metrics != nil {
+		m.metrics.RecordDEKRotation(ctx)
+	}
 
 	m.logger.Info("DEK 로테이션 완료", "expiry", m.CurrentDEK.Expiry)
 

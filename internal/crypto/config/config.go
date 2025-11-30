@@ -14,6 +14,13 @@ type Config struct {
 	GCPCryptoKey     string
 	Port             string
 	DEKExpiryMinutes int
+
+	// Observability settings
+	OtelServiceName          string
+	OtelExporterOtlpEndpoint string
+	OtelTracesSampler        string
+	OtelTracesSamplerArg     string
+	MetricsPort              string
 }
 
 // Load 는 환경 변수로부터 설정을 읽어옵니다.
@@ -55,12 +62,43 @@ func Load() (*Config, error) {
 		}
 	}
 
+	// Observability settings
+	otelServiceName := os.Getenv("OTEL_SERVICE_NAME")
+	if otelServiceName == "" {
+		otelServiceName = "crypto-sidecar"
+	}
+
+	otelExporterOtlpEndpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
+	if otelExporterOtlpEndpoint == "" {
+		otelExporterOtlpEndpoint = "http://tempo:4317"
+	}
+
+	otelTracesSampler := os.Getenv("OTEL_TRACES_SAMPLER")
+	if otelTracesSampler == "" {
+		otelTracesSampler = "parentbased_always_on"
+	}
+
+	otelTracesSamplerArg := os.Getenv("OTEL_TRACES_SAMPLER_ARG")
+	if otelTracesSamplerArg == "" {
+		otelTracesSamplerArg = "1.0"
+	}
+
+	metricsPort := os.Getenv("METRICS_PORT")
+	if metricsPort == "" {
+		metricsPort = "9273"
+	}
+
 	return &Config{
-		GCPProjectID:     gcpProjectID,
-		GCPLocationID:    gcpLocationID,
-		GCPKeyRing:       gcpKeyRing,
-		GCPCryptoKey:     gcpCryptoKey,
-		Port:             port,
-		DEKExpiryMinutes: dekExpiry,
+		GCPProjectID:             gcpProjectID,
+		GCPLocationID:            gcpLocationID,
+		GCPKeyRing:               gcpKeyRing,
+		GCPCryptoKey:             gcpCryptoKey,
+		Port:                     port,
+		DEKExpiryMinutes:         dekExpiry,
+		OtelServiceName:          otelServiceName,
+		OtelExporterOtlpEndpoint: otelExporterOtlpEndpoint,
+		OtelTracesSampler:        otelTracesSampler,
+		OtelTracesSamplerArg:     otelTracesSamplerArg,
+		MetricsPort:              metricsPort,
 	}, nil
 }
