@@ -17,7 +17,7 @@ const (
 
 func main() {
 	// gRPC 서버에 연결합니다. TLS를 사용하지 않으므로 insecure 옵션을 사용합니다.
-	conn, err := grpc.Dial(address, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithBlock())
+	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		log.Fatalf("서버에 연결할 수 없습니다: %v", err)
 	}
@@ -48,6 +48,22 @@ func main() {
 		log.Fatalf("Decrypt RPC 호출 실패: %v", err)
 	}
 	log.Printf("복호화된 평문 수신: %s", decryptRes.GetPlaintext())
+
+	// 3. HashData RPC 호출
+	log.Println("HashData RPC 호출 중...")
+	hashRes, err := client.HashData(ctx, &api.HashDataRequest{Data: originalPlaintext})
+	if err != nil {
+		log.Fatalf("HashData RPC 호출 실패: %v", err)
+	}
+	log.Printf("해시 데이터 수신: %s", hashRes.GetHashToken())
+
+	// 4. HashPassword RPC 호출
+	log.Println("HashPassword RPC 호출 중...")
+	hashPasswordRes, err := client.HashPassword(ctx, &api.HashPasswordRequest{Password: originalPlaintext})
+	if err != nil {
+		log.Fatalf("HashPassword RPC 호출 실패: %v", err)
+	}
+	log.Printf("해시 패스워드 수신: %s", hashPasswordRes.GetHashToken())
 
 	// 3. 결과 검증
 	if originalPlaintext == decryptRes.GetPlaintext() {

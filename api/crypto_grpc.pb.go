@@ -19,8 +19,10 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	CryptoService_Encrypt_FullMethodName = "/api.CryptoService/Encrypt"
-	CryptoService_Decrypt_FullMethodName = "/api.CryptoService/Decrypt"
+	CryptoService_Encrypt_FullMethodName      = "/api.CryptoService/Encrypt"
+	CryptoService_Decrypt_FullMethodName      = "/api.CryptoService/Decrypt"
+	CryptoService_HashData_FullMethodName     = "/api.CryptoService/HashData"
+	CryptoService_HashPassword_FullMethodName = "/api.CryptoService/HashPassword"
 )
 
 // CryptoServiceClient is the client API for CryptoService service.
@@ -29,6 +31,8 @@ const (
 type CryptoServiceClient interface {
 	Encrypt(ctx context.Context, in *EncryptRequest, opts ...grpc.CallOption) (*EncryptResponse, error)
 	Decrypt(ctx context.Context, in *DecryptRequest, opts ...grpc.CallOption) (*DecryptResponse, error)
+	HashData(ctx context.Context, in *HashDataRequest, opts ...grpc.CallOption) (*HashResponse, error)
+	HashPassword(ctx context.Context, in *HashPasswordRequest, opts ...grpc.CallOption) (*HashResponse, error)
 }
 
 type cryptoServiceClient struct {
@@ -59,12 +63,34 @@ func (c *cryptoServiceClient) Decrypt(ctx context.Context, in *DecryptRequest, o
 	return out, nil
 }
 
+func (c *cryptoServiceClient) HashData(ctx context.Context, in *HashDataRequest, opts ...grpc.CallOption) (*HashResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(HashResponse)
+	err := c.cc.Invoke(ctx, CryptoService_HashData_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *cryptoServiceClient) HashPassword(ctx context.Context, in *HashPasswordRequest, opts ...grpc.CallOption) (*HashResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(HashResponse)
+	err := c.cc.Invoke(ctx, CryptoService_HashPassword_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CryptoServiceServer is the server API for CryptoService service.
 // All implementations must embed UnimplementedCryptoServiceServer
 // for forward compatibility.
 type CryptoServiceServer interface {
 	Encrypt(context.Context, *EncryptRequest) (*EncryptResponse, error)
 	Decrypt(context.Context, *DecryptRequest) (*DecryptResponse, error)
+	HashData(context.Context, *HashDataRequest) (*HashResponse, error)
+	HashPassword(context.Context, *HashPasswordRequest) (*HashResponse, error)
 	mustEmbedUnimplementedCryptoServiceServer()
 }
 
@@ -80,6 +106,12 @@ func (UnimplementedCryptoServiceServer) Encrypt(context.Context, *EncryptRequest
 }
 func (UnimplementedCryptoServiceServer) Decrypt(context.Context, *DecryptRequest) (*DecryptResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Decrypt not implemented")
+}
+func (UnimplementedCryptoServiceServer) HashData(context.Context, *HashDataRequest) (*HashResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method HashData not implemented")
+}
+func (UnimplementedCryptoServiceServer) HashPassword(context.Context, *HashPasswordRequest) (*HashResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method HashPassword not implemented")
 }
 func (UnimplementedCryptoServiceServer) mustEmbedUnimplementedCryptoServiceServer() {}
 func (UnimplementedCryptoServiceServer) testEmbeddedByValue()                       {}
@@ -138,6 +170,42 @@ func _CryptoService_Decrypt_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CryptoService_HashData_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(HashDataRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CryptoServiceServer).HashData(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CryptoService_HashData_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CryptoServiceServer).HashData(ctx, req.(*HashDataRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CryptoService_HashPassword_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(HashPasswordRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CryptoServiceServer).HashPassword(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CryptoService_HashPassword_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CryptoServiceServer).HashPassword(ctx, req.(*HashPasswordRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // CryptoService_ServiceDesc is the grpc.ServiceDesc for CryptoService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -152,6 +220,14 @@ var CryptoService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Decrypt",
 			Handler:    _CryptoService_Decrypt_Handler,
+		},
+		{
+			MethodName: "HashData",
+			Handler:    _CryptoService_HashData_Handler,
+		},
+		{
+			MethodName: "HashPassword",
+			Handler:    _CryptoService_HashPassword_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -73,7 +73,8 @@ func TestEndToEndEncryptionDecryption(t *testing.T) {
 	cryptoManager := crypto.NewManager(mockKMS, cache, 60, logger, nil)
 
 	// GRPCHandler 생성
-	grpcHandler := NewGRPCHandler(cryptoManager, logger, nil) // slog.Default() 대신 logger 사용
+	testHMACKey := []byte("this-is-a-test-secret-key-with-32-bytes-or-more")
+	grpcHandler := NewGRPCHandler(cryptoManager, logger, nil, testHMACKey) // slog.Default() 대신 logger 사용
 
 	// In-memory gRPC 서버 설정 및 시작
 	s := grpc.NewServer()

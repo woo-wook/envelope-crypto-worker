@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"dutchlog-worker/internal/crypto"
+	"encoding/base64"
 	"fmt"
 	"io" // io 임포트 추가
 	"log/slog"
@@ -54,8 +55,9 @@ func TestEncryptRPC_Success(t *testing.T) {
 		},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil)) // 테스트 로거 생성
+	testHMACKey := []byte("this-is-a-test-secret-key-with-32-bytes-or-more")
 
-	handler := NewGRPCHandler(mockCryptoManager, logger, nil)
+	handler := NewGRPCHandler(mockCryptoManager, logger, nil, testHMACKey)
 	req := &api.EncryptRequest{Plaintext: plaintext}
 
 	// 실행
@@ -118,8 +120,9 @@ func TestDecryptRPC_Success(t *testing.T) {
 		},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil)) // 테스트 로거 생성
+	testHMACKey := []byte("this-is-a-test-secret-key-with-32-bytes-or-more")
 
-	handler := NewGRPCHandler(mockCryptoManager, logger, nil)
+	handler := NewGRPCHandler(mockCryptoManager, logger, nil, testHMACKey)
 	req := &api.DecryptRequest{CiphertextToken: ciphertextToken}
 
 	// 실행
@@ -178,7 +181,8 @@ func TestDecryptRPC_MalformedTokenReturnsError(t *testing.T) {
 
 	mockCryptoManager := &MockCryptoManager{}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil)) // 테스트 로거 생성
-	handler := NewGRPCHandler(mockCryptoManager, logger, nil)
+	testHMACKey := []byte("this-is-a-test-secret-key-with-32-bytes-or-more")
+	handler := NewGRPCHandler(mockCryptoManager, logger, nil, testHMACKey)
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -201,5 +205,178 @@ func TestDecryptRPC_MalformedTokenReturnsError(t *testing.T) {
 				t.Errorf("예상 오류 메시지에 '%s'가 포함되어야 하지만, '%s'를 받았습니다", tc.expectedError, s.Message())
 			}
 		})
+	}
+}
+
+func TestHashDataRPC_Success(t *testing.T) {
+	// 준비
+	mockCryptoManager := &MockCryptoManager{}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	testHMACKey := []byte("this-is-a-test-secret-key-with-32-bytes-or-more")
+	handler := NewGRPCHandler(mockCryptoManager, logger, nil, testHMACKey)
+
+	testData := "test data for hashing"
+	req := &api.HashDataRequest{Data: testData}
+
+	// 실행
+	res, err := handler.HashData(context.Background(), req)
+
+	// 확인
+	if err != nil {
+		t.Fatalf("HashData RPC가 예상치 않게 오류를 반환했습니다: %v", err)
+	}
+	if res == nil {
+		t.Fatal("HashData RPC 결과가 nil입니다.")
+	}
+
+	// 토큰 형식 확인: v1.{Base64}
+	if !strings.HasPrefix(res.HashToken, "v1.") {
+		t.Errorf("해시 토큰은 'v1.'으로 시작해야 하지만, '%s'를 받았습니다", res.HashToken)
+	}
+
+	// Base64 디코딩 가능 확인
+	parts := strings.Split(res.HashToken, ".")
+	if len(parts) != 2 {
+		t.Fatalf("해시 토큰 형식이 잘못되었습니다: %s", res.HashToken)
+	}
+	hashBytes, err := base64.URLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Errorf("Base64 디코딩 실패: %v", err)
+	}
+	if len(hashBytes) != 32 {
+		t.Errorf("HMAC-SHA256 해시는 32바이트여야 하지만, %d바이트를 받았습니다", len(hashBytes))
+	}
+}
+
+func TestHashDataRPC_EmptyDataReturnsError(t *testing.T) {
+	// 준비
+	mockCryptoManager := &MockCryptoManager{}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	testHMACKey := []byte("this-is-a-test-secret-key-with-32-bytes-or-more")
+	handler := NewGRPCHandler(mockCryptoManager, logger, nil, testHMACKey)
+
+	req := &api.HashDataRequest{Data: ""}
+
+	// 실행
+	_, err := handler.HashData(context.Background(), req)
+
+	// 확인
+	if err == nil {
+		t.Fatal("빈 데이터는 오류를 반환해야 했지만, 반환하지 않았습니다")
+	}
+	st, ok := status.FromError(err)
+	if !ok {
+		t.Fatal("오류가 gRPC 상태 오류가 아닙니다")
+	}
+	if st.Code() != codes.InvalidArgument {
+		t.Errorf("예상 코드: %v, 실제 코드: %v", codes.InvalidArgument, st.Code())
+	}
+}
+
+func TestHashDataRPC_Idempotency(t *testing.T) {
+	// 준비
+	mockCryptoManager := &MockCryptoManager{}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	testHMACKey := []byte("this-is-a-test-secret-key-with-32-bytes-or-more")
+	handler := NewGRPCHandler(mockCryptoManager, logger, nil, testHMACKey)
+
+	testData := "consistent data"
+	req := &api.HashDataRequest{Data: testData}
+
+	// 실행
+	res1, err1 := handler.HashData(context.Background(), req)
+	res2, err2 := handler.HashData(context.Background(), req)
+
+	// 확인
+	if err1 != nil || err2 != nil {
+		t.Fatalf("HashData RPC가 오류를 반환했습니다: err1=%v, err2=%v", err1, err2)
+	}
+	if res1.HashToken != res2.HashToken {
+		t.Errorf("동일한 데이터는 동일한 해시를 생성해야 합니다. hash1=%s, hash2=%s", res1.HashToken, res2.HashToken)
+	}
+}
+
+func TestHashPasswordRPC_Success(t *testing.T) {
+	// 준비
+	mockCryptoManager := &MockCryptoManager{}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	testHMACKey := []byte("this-is-a-test-secret-key-with-32-bytes-or-more")
+	handler := NewGRPCHandler(mockCryptoManager, logger, nil, testHMACKey)
+
+	testPassword := "test-password-123"
+	req := &api.HashPasswordRequest{Password: testPassword}
+
+	// 실행
+	res, err := handler.HashPassword(context.Background(), req)
+
+	// 확인
+	if err != nil {
+		t.Fatalf("HashPassword RPC가 예상치 않게 오류를 반환했습니다: %v", err)
+	}
+	if res == nil {
+		t.Fatal("HashPassword RPC 결과가 nil입니다.")
+	}
+
+	// 토큰 형식 확인: p1.{Base64}
+	if !strings.HasPrefix(res.HashToken, "p1.") {
+		t.Errorf("패스워드 해시 토큰은 'p1.'으로 시작해야 하지만, '%s'를 받았습니다", res.HashToken)
+	}
+
+	// Base64 디코딩 가능 확인
+	parts := strings.Split(res.HashToken, ".")
+	if len(parts) != 2 {
+		t.Fatalf("해시 토큰 형식이 잘못되었습니다: %s", res.HashToken)
+	}
+	_, err = base64.URLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Errorf("Base64 디코딩 실패: %v", err)
+	}
+}
+
+func TestHashPasswordRPC_EmptyPasswordReturnsError(t *testing.T) {
+	// 준비
+	mockCryptoManager := &MockCryptoManager{}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	testHMACKey := []byte("this-is-a-test-secret-key-with-32-bytes-or-more")
+	handler := NewGRPCHandler(mockCryptoManager, logger, nil, testHMACKey)
+
+	req := &api.HashPasswordRequest{Password: ""}
+
+	// 실행
+	_, err := handler.HashPassword(context.Background(), req)
+
+	// 확인
+	if err == nil {
+		t.Fatal("빈 패스워드는 오류를 반환해야 했지만, 반환하지 않았습니다")
+	}
+	st, ok := status.FromError(err)
+	if !ok {
+		t.Fatal("오류가 gRPC 상태 오류가 아닙니다")
+	}
+	if st.Code() != codes.InvalidArgument {
+		t.Errorf("예상 코드: %v, 실제 코드: %v", codes.InvalidArgument, st.Code())
+	}
+}
+
+func TestHashPasswordRPC_NonDeterministic(t *testing.T) {
+	// 준비
+	mockCryptoManager := &MockCryptoManager{}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	testHMACKey := []byte("this-is-a-test-secret-key-with-32-bytes-or-more")
+	handler := NewGRPCHandler(mockCryptoManager, logger, nil, testHMACKey)
+
+	testPassword := "same-password"
+	req := &api.HashPasswordRequest{Password: testPassword}
+
+	// 실행
+	res1, err1 := handler.HashPassword(context.Background(), req)
+	res2, err2 := handler.HashPassword(context.Background(), req)
+
+	// 확인
+	if err1 != nil || err2 != nil {
+		t.Fatalf("HashPassword RPC가 오류를 반환했습니다: err1=%v, err2=%v", err1, err2)
+	}
+	if res1.HashToken == res2.HashToken {
+		t.Errorf("bcrypt는 동일한 패스워드에 대해 다른 해시를 생성해야 합니다")
 	}
 }

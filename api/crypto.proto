@@ -7,6 +7,8 @@ option go_package = "dutchlog-worker/api";
 service CryptoService {
   rpc Encrypt(EncryptRequest) returns (EncryptResponse);
   rpc Decrypt(DecryptRequest) returns (DecryptResponse);
+  rpc HashData(HashDataRequest) returns (HashResponse);
+  rpc HashPassword(HashPasswordRequest) returns (HashResponse);
 }
 
 message EncryptRequest {
@@ -23,4 +25,16 @@ message DecryptRequest {
 
 message DecryptResponse {
   string plaintext = 1;
+}
+
+message HashDataRequest {
+  string data = 1;
+}
+
+message HashPasswordRequest {
+  string password = 1;
+}
+
+message HashResponse {
+  string hash_token = 1;
 }

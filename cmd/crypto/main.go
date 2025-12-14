@@ -88,8 +88,8 @@ func main() {
 	cryptoManager := crypto.NewManager(kmsClient, decryptionCache, cfg.DEKExpiryMinutes, logger.With("component", "manager"), metrics)
 	slog.Info("Crypto Manager 초기화 완료")
 
-	// GRPCHandler 등록 (로거 및 메트릭 주입)
-	grpcHandler := server.NewGRPCHandler(cryptoManager, logger.With("component", "grpc_handler"), metrics)
+	// GRPCHandler 등록 (로거, 메트릭 및 HMAC 키 주입)
+	grpcHandler := server.NewGRPCHandler(cryptoManager, logger.With("component", "grpc_handler"), metrics, []byte(cfg.HMACSecretKey))
 	api.RegisterCryptoServiceServer(s, grpcHandler)
 	slog.Info("gRPC 서비스 핸들러 등록 완료")
 

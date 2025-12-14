@@ -10,6 +10,7 @@ func TestLoadConfig_Success(t *testing.T) {
 	t.Setenv("GCP_LOCATION_ID", "test-location")
 	t.Setenv("GCP_KEY_RING", "test-key-ring")
 	t.Setenv("GCP_CRYPTO_KEY", "test-crypto-key")
+	t.Setenv("HMAC_SECRET_KEY", "this-is-a-test-secret-key-with-32-bytes-or-more")
 	t.Setenv("PORT", "8080")
 	t.Setenv("DEK_EXPIRY_MINUTES", "30")
 
@@ -47,6 +48,7 @@ func TestLoadConfig_Defaults(t *testing.T) {
 	t.Setenv("GCP_LOCATION_ID", "test-location")
 	t.Setenv("GCP_KEY_RING", "test-key-ring")
 	t.Setenv("GCP_CRYPTO_KEY", "test-crypto-key")
+	t.Setenv("HMAC_SECRET_KEY", "this-is-a-test-secret-key-with-32-bytes-or-more")
 
 	// 실행: 설정 로드
 	cfg, err := Load()
@@ -62,5 +64,38 @@ func TestLoadConfig_Defaults(t *testing.T) {
 
 	if cfg.DEKExpiryMinutes != 60 {
 		t.Errorf("기본 DEKExpiryMinutes는 60이어야 하지만, '%d'를 받았습니다", cfg.DEKExpiryMinutes)
+	}
+}
+
+func TestLoadConfig_HMACSecretKeyRequired(t *testing.T) {
+	// 준비: HMAC_SECRET_KEY를 제외한 모든 필수 환경 변수 설정
+	t.Setenv("GCP_PROJECT_ID", "test-project")
+	t.Setenv("GCP_LOCATION_ID", "test-location")
+	t.Setenv("GCP_KEY_RING", "test-key-ring")
+	t.Setenv("GCP_CRYPTO_KEY", "test-crypto-key")
+
+	// 실행: 설정 로드
+	_, err := Load()
+
+	// 확인: HMAC_SECRET_KEY가 없으므로 오류가 발생해야 함
+	if err == nil {
+		t.Fatalf("HMAC_SECRET_KEY가 없으므로 오류가 발생해야 했지만, 발생하지 않았습니다")
+	}
+}
+
+func TestLoadConfig_HMACSecretKeyMinLength(t *testing.T) {
+	// 준비: 모든 필수 환경 변수 설정, 하지만 HMAC_SECRET_KEY가 32바이트 미만
+	t.Setenv("GCP_PROJECT_ID", "test-project")
+	t.Setenv("GCP_LOCATION_ID", "test-location")
+	t.Setenv("GCP_KEY_RING", "test-key-ring")
+	t.Setenv("GCP_CRYPTO_KEY", "test-crypto-key")
+	t.Setenv("HMAC_SECRET_KEY", "short-key") // 9바이트만
+
+	// 실행: 설정 로드
+	_, err := Load()
+
+	// 확인: HMAC_SECRET_KEY가 32바이트 미만이므로 오류가 발생해야 함
+	if err == nil {
+		t.Fatalf("HMAC_SECRET_KEY가 32바이트 미만이므로 오류가 발생해야 했지만, 발생하지 않았습니다")
 	}
 }

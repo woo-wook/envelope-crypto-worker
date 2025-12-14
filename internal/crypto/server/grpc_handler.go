@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
 	"log/slog" // slog 임포트
 	"time"
 
@@ -32,14 +33,16 @@ type GRPCHandler struct {
 	cryptoManager                        CryptoManager
 	logger                               *slog.Logger // 로깅을 위한 필드 추가
 	metrics                              MetricsRecorder
+	hmacKey                              []byte // HMAC 해싱을 위한 비밀 키
 }
 
 // NewGRPCHandler 는 새로운 GRPCHandler 인스턴스를 생성합니다.
-func NewGRPCHandler(cm CryptoManager, logger *slog.Logger, metrics MetricsRecorder) *GRPCHandler {
+func NewGRPCHandler(cm CryptoManager, logger *slog.Logger, metrics MetricsRecorder, hmacKey []byte) *GRPCHandler {
 	return &GRPCHandler{
 		cryptoManager: cm,
 		logger:        logger,
 		metrics:       metrics,
+		hmacKey:       hmacKey,
 	}
 }
 
@@ -129,6 +132,52 @@ func (h *GRPCHandler) Decrypt(ctx context.Context, req *api.DecryptRequest) (*ap
 	success = true
 	return &api.DecryptResponse{
 		Plaintext: string(plaintext),
+	}, nil
+}
+
+// HashData 는 gRPC HashData 요청을 처리합니다.
+func (h *GRPCHandler) HashData(ctx context.Context, req *api.HashDataRequest) (*api.HashResponse, error) {
+	h.logger.Info("HashData 요청 수신", "data_len", len(req.GetData()))
+
+	if req.GetData() == "" {
+		h.logger.Warn("HashData 요청: 데이터가 비어 있습니다", "code", codes.InvalidArgument)
+		return nil, status.Errorf(codes.InvalidArgument, "데이터가 비어 있을 수 없습니다")
+	}
+
+	hash, err := crypto.HashHMAC(h.hmacKey, []byte(req.GetData()))
+	if err != nil {
+		h.logger.Error("데이터를 해시하는 데 실패했습니다", "error", err, "code", codes.Internal)
+		return nil, status.Errorf(codes.Internal, "데이터를 해시하는 데 실패했습니다: %v", err)
+	}
+
+	hashToken := "v1." + base64.URLEncoding.EncodeToString(hash)
+	h.logger.Info("HashData 요청 성공", "hash_token_len", len(hashToken))
+
+	return &api.HashResponse{
+		HashToken: hashToken,
+	}, nil
+}
+
+// HashPassword 는 gRPC HashPassword 요청을 처리합니다.
+func (h *GRPCHandler) HashPassword(ctx context.Context, req *api.HashPasswordRequest) (*api.HashResponse, error) {
+	h.logger.Info("HashPassword 요청 수신")
+
+	if req.GetPassword() == "" {
+		h.logger.Warn("HashPassword 요청: 패스워드가 비어 있습니다", "code", codes.InvalidArgument)
+		return nil, status.Errorf(codes.InvalidArgument, "패스워드가 비어 있을 수 없습니다")
+	}
+
+	hash, err := crypto.HashPassword([]byte(req.GetPassword()))
+	if err != nil {
+		h.logger.Error("패스워드를 해시하는 데 실패했습니다", "error", err, "code", codes.Internal)
+		return nil, status.Errorf(codes.Internal, "패스워드를 해시하는 데 실패했습니다: %v", err)
+	}
+
+	hashToken := "p1." + base64.URLEncoding.EncodeToString(hash)
+	h.logger.Info("HashPassword 요청 성공")
+
+	return &api.HashResponse{
+		HashToken: hashToken,
 	}, nil
 }
 

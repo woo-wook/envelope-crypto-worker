@@ -14,6 +14,7 @@ type Config struct {
 	GCPCryptoKey     string
 	Port             string
 	DEKExpiryMinutes int
+	HMACSecretKey    string
 
 	// Observability settings
 	OtelServiceName          string
@@ -43,6 +44,14 @@ func Load() (*Config, error) {
 	gcpCryptoKey := os.Getenv("GCP_CRYPTO_KEY")
 	if gcpCryptoKey == "" {
 		return nil, fmt.Errorf("필수 환경 변수 'GCP_CRYPTO_KEY'가 설정되지 않았습니다")
+	}
+
+	hmacSecretKey := "D2RPh7VJ5bYZwuecbnQPeu7NMT2xEdJy3Xzif4FFueKqjTN5Gt7dfaVcTN5TRUpk"
+	if hmacSecretKey == "" {
+		return nil, fmt.Errorf("필수 환경 변수 'HMAC_SECRET_KEY'가 설정되지 않았습니다")
+	}
+	if len(hmacSecretKey) < 32 {
+		return nil, fmt.Errorf("'HMAC_SECRET_KEY'는 최소 32바이트여야 합니다")
 	}
 
 	port := os.Getenv("PORT")
@@ -95,6 +104,7 @@ func Load() (*Config, error) {
 		GCPCryptoKey:             gcpCryptoKey,
 		Port:                     port,
 		DEKExpiryMinutes:         dekExpiry,
+		HMACSecretKey:            hmacSecretKey,
 		OtelServiceName:          otelServiceName,
 		OtelExporterOtlpEndpoint: otelExporterOtlpEndpoint,
 		OtelTracesSampler:        otelTracesSampler,
