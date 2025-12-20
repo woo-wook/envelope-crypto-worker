@@ -208,6 +208,90 @@ func TestDecryptRPC_MalformedTokenReturnsError(t *testing.T) {
 	}
 }
 
+func TestComparePasswordRPC_Success(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	testHMACKey := []byte("this-is-a-test-secret-key-with-32-bytes-or-more")
+	password := "grape-juice"
+	hashBytes, err := crypto.HashPassword([]byte(password))
+	if err != nil {
+		t.Fatalf("HashPassword 실패: %v", err)
+	}
+	token := "p1." + base64.URLEncoding.EncodeToString(hashBytes)
+
+	handler := NewGRPCHandler(&MockCryptoManager{}, logger, nil, testHMACKey)
+	req := &api.ComparePasswordRequest{HashToken: token, Password: password}
+
+	res, err := handler.ComparePassword(context.Background(), req)
+	if err != nil {
+		t.Fatalf("ComparePassword RPC가 오류를 반환했습니다: %v", err)
+	}
+	if res == nil {
+		t.Fatal("ComparePassword 응답이 nil입니다")
+	}
+	if !res.Match {
+		t.Errorf("일치하는 패스워드에 대해 true가 반환되어야 하지만 false를 받았습니다")
+	}
+}
+
+func TestComparePasswordRPC_Mismatch(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	handler := NewGRPCHandler(&MockCryptoManager{}, logger, nil, []byte("this-is-a-test-secret-key-with-32-bytes-or-more"))
+	password := "correct-password"
+	hashBytes, err := crypto.HashPassword([]byte(password))
+	if err != nil {
+		t.Fatalf("HashPassword 실패: %v", err)
+	}
+	token := "p1." + base64.URLEncoding.EncodeToString(hashBytes)
+
+	res, err := handler.ComparePassword(context.Background(), &api.ComparePasswordRequest{
+		HashToken: token,
+		Password:  "wrong-password",
+	})
+	if err != nil {
+		t.Fatalf("비일치 패스워드에서 오류가 발생하지 않아야 합니다: %v", err)
+	}
+	if res.Match {
+		t.Errorf("비일치 패스워드는 Match=false를 반환해야 하지만 true를 받았습니다")
+	}
+}
+
+func TestComparePasswordRPC_ValidationErrors(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	handler := NewGRPCHandler(&MockCryptoManager{}, logger, nil, []byte("this-is-a-test-secret-key-with-32-bytes-or-more"))
+
+	hashBytes, err := crypto.HashPassword([]byte("base-password"))
+	if err != nil {
+		t.Fatalf("HashPassword 실패: %v", err)
+	}
+	validPayload := base64.URLEncoding.EncodeToString(hashBytes)
+
+	testCases := []struct {
+		name string
+		req  *api.ComparePasswordRequest
+	}{
+		{name: "빈 토큰", req: &api.ComparePasswordRequest{HashToken: "", Password: "pw"}},
+		{name: "빈 패스워드", req: &api.ComparePasswordRequest{HashToken: "p1." + validPayload, Password: ""}},
+		{name: "지원되지 않는 prefix", req: &api.ComparePasswordRequest{HashToken: "p2." + validPayload, Password: "pw"}},
+		{name: "payload 없음", req: &api.ComparePasswordRequest{HashToken: "p1.", Password: "pw"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := handler.ComparePassword(context.Background(), tc.req)
+			if err == nil {
+				t.Fatalf("%s 케이스에서 오류가 발생해야 합니다", tc.name)
+			}
+			st, ok := status.FromError(err)
+			if !ok {
+				t.Fatalf("gRPC 상태 오류가 아닙니다: %v", err)
+			}
+			if st.Code() != codes.InvalidArgument {
+				t.Fatalf("InvalidArgument 코드가 예상되었지만 %s를 받았습니다", st.Code())
+			}
+		})
+	}
+}
+
 func TestHashDataRPC_Success(t *testing.T) {
 	// 준비
 	mockCryptoManager := &MockCryptoManager{}

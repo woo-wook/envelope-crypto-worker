@@ -2,6 +2,7 @@ package crypto
 
 import (
 	"bytes"
+	"encoding/base64"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -190,5 +191,60 @@ func TestHashPassword_ConcurrencyLimitEnforced(t *testing.T) {
 	// 세마포어가 있으면 순차적으로 처리되어 모두 성공
 	if atomic.LoadInt32(&errorCount) > 0 {
 		t.Errorf("일부 HashPassword 호출이 실패했습니다")
+	}
+}
+
+func TestComparePassword_MatchingTokenReturnsTrue(t *testing.T) {
+	password := []byte("compare-password")
+	hashBytes, err := HashPassword(password)
+	if err != nil {
+		t.Fatalf("HashPassword가 실패했습니다: %v", err)
+	}
+	validToken := "p1." + base64.URLEncoding.EncodeToString(hashBytes)
+
+	match, err := ComparePassword(validToken, password)
+	if err != nil {
+		t.Fatalf("ComparePassword가 예상치 않게 실패했습니다: %v", err)
+	}
+	if !match {
+		t.Errorf("동일한 패스워드에 대해 true가 반환되어야 하지만, false를 받았습니다")
+	}
+}
+
+func TestComparePassword_MismatchedPasswordReturnsFalse(t *testing.T) {
+	password := []byte("compare-password")
+	hashBytes, err := HashPassword(password)
+	if err != nil {
+		t.Fatalf("HashPassword가 실패했습니다: %v", err)
+	}
+	validToken := "p1." + base64.URLEncoding.EncodeToString(hashBytes)
+
+	match, err := ComparePassword(validToken, []byte("another-password"))
+	if err != nil {
+		t.Fatalf("비일치 패스워드에서 오류가 발생하지 않아야 하지만 발생했습니다: %v", err)
+	}
+	if match {
+		t.Errorf("비일치 패스워드는 false를 반환해야 하지만, true를 받았습니다")
+	}
+}
+
+func TestComparePassword_InvalidTokenReturnsError(t *testing.T) {
+	testCases := []struct {
+		name  string
+		token string
+	}{
+		{name: "빈 토큰", token: ""},
+		{name: "잘못된 prefix", token: "p2.invalid"},
+		{name: "Base64 아님", token: "p1.%"},
+		{name: "데이터 없음", token: "p1."},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ComparePassword(tc.token, []byte("pw"))
+			if err == nil {
+				t.Fatalf("토큰 '%s'에 대해 오류가 발생해야 하지만, 발생하지 않았습니다", tc.token)
+			}
+		})
 	}
 }

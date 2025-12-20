@@ -181,6 +181,28 @@ func (h *GRPCHandler) HashPassword(ctx context.Context, req *api.HashPasswordReq
 	}, nil
 }
 
+// ComparePassword 는 HashPassword로 생성된 토큰과 입력 패스워드를 비교합니다.
+func (h *GRPCHandler) ComparePassword(ctx context.Context, req *api.ComparePasswordRequest) (*api.ComparePasswordResponse, error) {
+	h.logger.Info("ComparePassword 요청 수신")
+
+	if req.GetHashToken() == "" {
+		h.logger.Warn("ComparePassword 요청: hash_token이 비어 있습니다", "code", codes.InvalidArgument)
+		return nil, status.Errorf(codes.InvalidArgument, "hash_token이 비어 있을 수 없습니다")
+	}
+	if req.GetPassword() == "" {
+		h.logger.Warn("ComparePassword 요청: password가 비어 있습니다", "code", codes.InvalidArgument)
+		return nil, status.Errorf(codes.InvalidArgument, "password가 비어 있을 수 없습니다")
+	}
+
+	match, err := crypto.ComparePassword(req.GetHashToken(), []byte(req.GetPassword()))
+	if err != nil {
+		h.logger.Warn("ComparePassword 요청: 토큰 검증 실패", "error", err, "code", codes.InvalidArgument)
+		return nil, status.Errorf(codes.InvalidArgument, "hash_token이 유효하지 않습니다: %v", err)
+	}
+
+	return &api.ComparePasswordResponse{Match: match}, nil
+}
+
 // Check implements grpc_health_v1.HealthServer
 func (h *GRPCHandler) Check(ctx context.Context, req *grpc_health_v1.HealthCheckRequest) (*grpc_health_v1.HealthCheckResponse, error) {
 	h.logger.Debug("Health Check 요청 수신", "service", req.GetService())

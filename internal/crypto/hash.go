@@ -3,7 +3,10 @@ package crypto
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
+	"fmt"
+	"strings"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -38,4 +41,37 @@ func HashPassword(password []byte) ([]byte, error) {
 
 	// bcrypt cost=10으로 해시 생성
 	return bcrypt.GenerateFromPassword(password, 10)
+}
+
+// ComparePassword 는 토큰화된 bcrypt 해시와 주어진 패스워드가 일치하는지 검사합니다.
+func ComparePassword(hashToken string, password []byte) (bool, error) {
+	if hashToken == "" {
+		return false, errors.New("hash token cannot be empty")
+	}
+	if len(password) == 0 {
+		return false, errors.New("password cannot be empty")
+	}
+
+	const prefix = "p1."
+	if !strings.HasPrefix(hashToken, prefix) {
+		return false, fmt.Errorf("unsupported hash token prefix: %s", hashToken)
+	}
+	encodedHash := strings.TrimPrefix(hashToken, prefix)
+	if encodedHash == "" {
+		return false, errors.New("hash token payload cannot be empty")
+	}
+
+	bcryptHash, err := base64.URLEncoding.DecodeString(encodedHash)
+	if err != nil {
+		return false, fmt.Errorf("failed to decode hash token: %w", err)
+	}
+
+	err = bcrypt.CompareHashAndPassword(bcryptHash, password)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
+		return false, nil
+	}
+	return false, fmt.Errorf("failed to compare bcrypt hash: %w", err)
 }

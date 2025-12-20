@@ -19,10 +19,11 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	CryptoService_Encrypt_FullMethodName      = "/api.CryptoService/Encrypt"
-	CryptoService_Decrypt_FullMethodName      = "/api.CryptoService/Decrypt"
-	CryptoService_HashData_FullMethodName     = "/api.CryptoService/HashData"
-	CryptoService_HashPassword_FullMethodName = "/api.CryptoService/HashPassword"
+	CryptoService_Encrypt_FullMethodName         = "/api.CryptoService/Encrypt"
+	CryptoService_Decrypt_FullMethodName         = "/api.CryptoService/Decrypt"
+	CryptoService_HashData_FullMethodName        = "/api.CryptoService/HashData"
+	CryptoService_HashPassword_FullMethodName    = "/api.CryptoService/HashPassword"
+	CryptoService_ComparePassword_FullMethodName = "/api.CryptoService/ComparePassword"
 )
 
 // CryptoServiceClient is the client API for CryptoService service.
@@ -33,6 +34,7 @@ type CryptoServiceClient interface {
 	Decrypt(ctx context.Context, in *DecryptRequest, opts ...grpc.CallOption) (*DecryptResponse, error)
 	HashData(ctx context.Context, in *HashDataRequest, opts ...grpc.CallOption) (*HashResponse, error)
 	HashPassword(ctx context.Context, in *HashPasswordRequest, opts ...grpc.CallOption) (*HashResponse, error)
+	ComparePassword(ctx context.Context, in *ComparePasswordRequest, opts ...grpc.CallOption) (*ComparePasswordResponse, error)
 }
 
 type cryptoServiceClient struct {
@@ -83,6 +85,16 @@ func (c *cryptoServiceClient) HashPassword(ctx context.Context, in *HashPassword
 	return out, nil
 }
 
+func (c *cryptoServiceClient) ComparePassword(ctx context.Context, in *ComparePasswordRequest, opts ...grpc.CallOption) (*ComparePasswordResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ComparePasswordResponse)
+	err := c.cc.Invoke(ctx, CryptoService_ComparePassword_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CryptoServiceServer is the server API for CryptoService service.
 // All implementations must embed UnimplementedCryptoServiceServer
 // for forward compatibility.
@@ -91,6 +103,7 @@ type CryptoServiceServer interface {
 	Decrypt(context.Context, *DecryptRequest) (*DecryptResponse, error)
 	HashData(context.Context, *HashDataRequest) (*HashResponse, error)
 	HashPassword(context.Context, *HashPasswordRequest) (*HashResponse, error)
+	ComparePassword(context.Context, *ComparePasswordRequest) (*ComparePasswordResponse, error)
 	mustEmbedUnimplementedCryptoServiceServer()
 }
 
@@ -112,6 +125,9 @@ func (UnimplementedCryptoServiceServer) HashData(context.Context, *HashDataReque
 }
 func (UnimplementedCryptoServiceServer) HashPassword(context.Context, *HashPasswordRequest) (*HashResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method HashPassword not implemented")
+}
+func (UnimplementedCryptoServiceServer) ComparePassword(context.Context, *ComparePasswordRequest) (*ComparePasswordResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ComparePassword not implemented")
 }
 func (UnimplementedCryptoServiceServer) mustEmbedUnimplementedCryptoServiceServer() {}
 func (UnimplementedCryptoServiceServer) testEmbeddedByValue()                       {}
@@ -206,6 +222,24 @@ func _CryptoService_HashPassword_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CryptoService_ComparePassword_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ComparePasswordRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CryptoServiceServer).ComparePassword(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CryptoService_ComparePassword_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CryptoServiceServer).ComparePassword(ctx, req.(*ComparePasswordRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // CryptoService_ServiceDesc is the grpc.ServiceDesc for CryptoService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -228,6 +262,10 @@ var CryptoService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "HashPassword",
 			Handler:    _CryptoService_HashPassword_Handler,
+		},
+		{
+			MethodName: "ComparePassword",
+			Handler:    _CryptoService_ComparePassword_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -63,7 +63,24 @@ func main() {
 	if err != nil {
 		log.Fatalf("HashPassword RPC 호출 실패: %v", err)
 	}
-	log.Printf("해시 패스워드 수신: %s", hashPasswordRes.GetHashToken())
+	hashToken := hashPasswordRes.GetHashToken()
+	log.Printf("해시 패스워드 수신: %s", hashToken)
+
+	// 5. ComparePassword RPC 호출 (성공 케이스)
+	log.Println("ComparePassword RPC (성공 케이스) 호출 중...")
+	compareRes, err := client.ComparePassword(ctx, &api.ComparePasswordRequest{HashToken: hashToken, Password: originalPlaintext})
+	if err != nil {
+		log.Fatalf("ComparePassword RPC 호출 실패: %v", err)
+	}
+	log.Printf("패스워드 일치 여부: %v", compareRes.GetMatch())
+
+	// 6. ComparePassword RPC 호출 (실패 케이스)
+	log.Println("ComparePassword RPC (실패 케이스) 호출 중...")
+	mismatchRes, err := client.ComparePassword(ctx, &api.ComparePasswordRequest{HashToken: hashToken, Password: "wrong-password"})
+	if err != nil {
+		log.Fatalf("ComparePassword RPC(실패 케이스) 호출 실패: %v", err)
+	}
+	log.Printf("비일치 패스워드 결과: %v", mismatchRes.GetMatch())
 
 	// 3. 결과 검증
 	if originalPlaintext == decryptRes.GetPlaintext() {

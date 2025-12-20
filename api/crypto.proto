@@ -9,6 +9,7 @@ service CryptoService {
   rpc Decrypt(DecryptRequest) returns (DecryptResponse);
   rpc HashData(HashDataRequest) returns (HashResponse);
   rpc HashPassword(HashPasswordRequest) returns (HashResponse);
+  rpc ComparePassword(ComparePasswordRequest) returns (ComparePasswordResponse);
 }
 
 message EncryptRequest {
@@ -37,4 +38,13 @@ message HashPasswordRequest {
 
 message HashResponse {
   string hash_token = 1;
+}
+
+message ComparePasswordRequest {
+  string hash_token = 1;
+  string password = 2;
+}
+
+message ComparePasswordResponse {
+  bool match = 1;
 }

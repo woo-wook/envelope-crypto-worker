@@ -21,10 +21,45 @@ import (
 
 const bufSize = 1024 * 1024
 
-var lis *bufconn.Listener
+func newTestHandler(t *testing.T) *GRPCHandler {
+	t.Helper()
+	mockKMS := &MockKMSClientForIntegration{encryptedKeys: make(map[string]crypto.DEK)}
+	cache, _ := lru.New[string, crypto.DEK](100)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cryptoManager := crypto.NewManager(mockKMS, cache, 60, logger, nil)
+	testHMACKey := []byte("this-is-a-test-secret-key-with-32-bytes-or-more")
 
-func init() {
-	lis = bufconn.Listen(bufSize)
+	return NewGRPCHandler(cryptoManager, logger, nil, testHMACKey)
+}
+
+func newTestClient(t *testing.T, handler *GRPCHandler) (api.CryptoServiceClient, func()) {
+	t.Helper()
+	lis := bufconn.Listen(bufSize)
+	s := grpc.NewServer()
+	api.RegisterCryptoServiceServer(s, handler)
+	go func() {
+		if err := s.Serve(lis); err != nil && err != grpc.ErrServerStopped {
+			t.Errorf("서버 시작 실패: %v", err)
+		}
+	}()
+
+	dialer := func(context.Context, string) (net.Conn, error) {
+		return lis.Dial()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	conn, err := grpc.DialContext(ctx, "bufnet", grpc.WithContextDialer(dialer), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	cancel()
+	if err != nil {
+		t.Fatalf("클라이언트 연결 실패: %v", err)
+	}
+
+	cleanup := func() {
+		conn.Close()
+		s.Stop()
+		lis.Close()
+	}
+
+	return api.NewCryptoServiceClient(conn), cleanup
 }
 
 // MockKMSClientForIntegration는 통합 테스트를 위한 MockKMSClient입니다.
@@ -61,44 +96,12 @@ func (m *MockKMSClientForIntegration) Decrypt(ctx context.Context, wrappedKey []
 }
 
 func TestEndToEndEncryptionDecryption(t *testing.T) {
-	// 준비
-	mockKMS := &MockKMSClientForIntegration{
-		encryptedKeys: make(map[string]crypto.DEK),
-	}
+	grpcHandler := newTestHandler(t)
+	client, cleanup := newTestClient(t, grpcHandler)
+	defer cleanup()
 
-	// 실제 crypto.Manager를 생성하지만 KMSClient는 Mock을 사용
-	cache, _ := lru.New[string, crypto.DEK](100)             // LRU 캐시 초기화
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil)) // 테스트 로거 생성
-
-	cryptoManager := crypto.NewManager(mockKMS, cache, 60, logger, nil)
-
-	// GRPCHandler 생성
-	testHMACKey := []byte("this-is-a-test-secret-key-with-32-bytes-or-more")
-	grpcHandler := NewGRPCHandler(cryptoManager, logger, nil, testHMACKey) // slog.Default() 대신 logger 사용
-
-	// In-memory gRPC 서버 설정 및 시작
-	s := grpc.NewServer()
-	api.RegisterCryptoServiceServer(s, grpcHandler)
-	go func() {
-		if err := s.Serve(lis); err != nil && err != grpc.ErrServerStopped {
-			t.Errorf("서버 시작 실패: %v", err)
-		}
-	}()
-	defer s.Stop() // 테스트 종료 시 서버 중지
-
-	// gRPC 클라이언트 연결
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-
-	conn, err := grpc.DialContext(ctx, "bufnet", grpc.WithContextDialer(func(ctx context.Context, s string) (net.Conn, error) {
-		return lis.Dial()
-	}), grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		t.Fatalf("클라이언트 연결 실패: %v", err)
-	}
-	defer conn.Close()
-
-	client := api.NewCryptoServiceClient(conn)
 
 	plaintext := "원본 평문 데이터입니다. 안전하게 암호화 및 복호화되어야 합니다."
 
@@ -123,4 +126,40 @@ func TestEndToEndEncryptionDecryption(t *testing.T) {
 		t.Errorf("복호화된 평문이 원본과 일치하지 않습니다.\n예상: %s\n실제: %s", plaintext, decryptRes.Plaintext)
 	}
 	t.Logf("복호화된 평문: %s", decryptRes.Plaintext)
+}
+
+func TestHashPasswordAndComparePassword_EndToEnd(t *testing.T) {
+	grpcHandler := newTestHandler(t)
+	client, cleanup := newTestClient(t, grpcHandler)
+	defer cleanup()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	password := "super-secret"
+	hashRes, err := client.HashPassword(ctx, &api.HashPasswordRequest{Password: password})
+	if err != nil {
+		t.Fatalf("HashPassword RPC 호출 실패: %v", err)
+	}
+	if hashRes.HashToken == "" {
+		t.Fatal("HashPassword RPC가 빈 토큰을 반환했습니다")
+	}
+
+	compareReq := &api.ComparePasswordRequest{HashToken: hashRes.HashToken, Password: password}
+	compareRes, err := client.ComparePassword(ctx, compareReq)
+	if err != nil {
+		t.Fatalf("ComparePassword RPC 호출 실패: %v", err)
+	}
+	if !compareRes.Match {
+		t.Fatalf("동일한 패스워드에 대해 Match=true가 반환되어야 하지만 false를 받았습니다")
+	}
+
+	mismatchReq := &api.ComparePasswordRequest{HashToken: hashRes.HashToken, Password: "another"}
+	mismatchRes, err := client.ComparePassword(ctx, mismatchReq)
+	if err != nil {
+		t.Fatalf("비일치 패스워드에서 오류가 발생하지 않아야 합니다: %v", err)
+	}
+	if mismatchRes.Match {
+		t.Fatalf("비일치 패스워드는 Match=false가 되어야 하지만 true를 받았습니다")
+	}
 }

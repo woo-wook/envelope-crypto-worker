@@ -46,7 +46,7 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("필수 환경 변수 'GCP_CRYPTO_KEY'가 설정되지 않았습니다")
 	}
 
-	hmacSecretKey := "D2RPh7VJ5bYZwuecbnQPeu7NMT2xEdJy3Xzif4FFueKqjTN5Gt7dfaVcTN5TRUpk"
+	hmacSecretKey := os.Getenv("HMAC_SECRET_KEY")
 	if hmacSecretKey == "" {
 		return nil, fmt.Errorf("필수 환경 변수 'HMAC_SECRET_KEY'가 설정되지 않았습니다")
 	}
